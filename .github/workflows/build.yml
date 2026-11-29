@@ -11,26 +11,32 @@ name: Official OpenWrt 25.12.6 Stable - Redmi AX6000
 
 on:
   workflow_dispatch:
-
-  push:
-    paths:
-      - "config/**"
-      - "files/**"
-      - ".github/workflows/build.yml"
+    inputs:
+      config_profile:
+        description: "Select configuration profile"
+        required: true
+        type: choice
+        default: current
+        options:
+          - current
+          - test
 
 permissions:
   contents: read
 
-# Prevent duplicate builds of this firmware.
+# Keep current and test builds independent.
 concurrency:
-  group: ax6000-firmware-build
+  group: ax6000-${{ inputs.config_profile }}-firmware-build
   cancel-in-progress: true
 
 jobs:
   build:
-    name: Build Redmi AX6000 Firmware
+    name: Build Redmi AX6000 - ${{ inputs.config_profile }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+
+    env:
+      CONFIG_PROFILE: ${{ inputs.config_profile }}
 
     steps:
 
@@ -43,7 +49,36 @@ jobs:
 
 
       # ----------------------------------------------------
-      # 2. Install build dependencies
+      # 2. Validate selected profile
+      # ----------------------------------------------------
+
+      - name: Validate configuration profile
+        run: |
+          case "$CONFIG_PROFILE" in
+            current|test)
+              echo "Selected profile: $CONFIG_PROFILE"
+              ;;
+            *)
+              echo "ERROR: Invalid configuration profile!"
+              exit 1
+              ;;
+          esac
+
+          CONFIG_FILE="config/${CONFIG_PROFILE}.config"
+
+          if [ ! -s "$CONFIG_FILE" ]; then
+            echo "ERROR: Configuration file not found: $CONFIG_FILE"
+            exit 1
+          fi
+
+          echo "CONFIG_FILE=$CONFIG_FILE" >> "$GITHUB_ENV"
+
+          echo "===== Selected configuration ====="
+          ls -lh "$CONFIG_FILE"
+
+
+      # ----------------------------------------------------
+      # 3. Install build dependencies
       # ----------------------------------------------------
 
       - name: Install build dependencies
@@ -82,7 +117,7 @@ jobs:
 
 
       # ----------------------------------------------------
-      # 3. Clone official OpenWrt stable release
+      # 4. Clone official OpenWrt stable release
       # ----------------------------------------------------
 
       - name: Clone official OpenWrt Stable
@@ -109,7 +144,7 @@ jobs:
 
 
       # ----------------------------------------------------
-      # 4. Update and install required feeds
+      # 5. Update and install required feeds
       # ----------------------------------------------------
 
       - name: Update and install required feeds
@@ -138,18 +173,21 @@ jobs:
 
 
       # ----------------------------------------------------
-      # 5. Apply AX6000 configuration
+      # 6. Apply selected AX6000 configuration
       # ----------------------------------------------------
 
-      - name: Apply configuration
+      - name: Apply selected configuration
         run: |
-          test -f config/ax6000.config
+          echo "===== Apply profile: $CONFIG_PROFILE ====="
 
-          cp config/ax6000.config openwrt/.config
+          cp "$CONFIG_FILE" openwrt/.config
+
+          echo "===== Configuration copied ====="
+          ls -lh openwrt/.config
 
 
       # ----------------------------------------------------
-      # 6. Generate and verify configuration
+      # 7. Generate and verify configuration
       # ----------------------------------------------------
 
       - name: Generate and verify configuration
@@ -228,6 +266,7 @@ jobs:
             echo "OK: ${package}"
           done
 
+
           echo "===== Verify dnsmasq selection ====="
 
           grep -E '^CONFIG_PACKAGE_dnsmasq' .config || true
@@ -243,7 +282,7 @@ jobs:
           fi
 
           echo "OK: dnsmasq-full selected."
-        
+
 
           echo "===== Verify IPv6 ====="
 
@@ -275,7 +314,7 @@ jobs:
 
 
       # ----------------------------------------------------
-      # 7. Apply custom PBR recovery files
+      # 8. Apply custom PBR recovery files
       # ----------------------------------------------------
 
       - name: Apply custom files
@@ -301,7 +340,7 @@ jobs:
 
 
       # ----------------------------------------------------
-      # 8. Download package sources
+      # 9. Download package sources
       # ----------------------------------------------------
 
       - name: Download sources
@@ -311,7 +350,7 @@ jobs:
 
 
       # ----------------------------------------------------
-      # 9. Compile firmware
+      # 10. Compile firmware
       # ----------------------------------------------------
 
       - name: Compile firmware
@@ -321,7 +360,7 @@ jobs:
 
 
       # ----------------------------------------------------
-      # 10. Verify PBR recovery files in root filesystem
+      # 11. Verify PBR recovery files in root filesystem
       # ----------------------------------------------------
 
       - name: Verify PBR recovery files
@@ -343,7 +382,7 @@ jobs:
 
 
       # ----------------------------------------------------
-      # 11. Verify dnsmasq-full binary and nftset support
+      # 12. Verify dnsmasq-full binary and nftset support
       # ----------------------------------------------------
 
       - name: Verify dnsmasq-full
@@ -383,7 +422,7 @@ jobs:
 
 
       # ----------------------------------------------------
-      # 12. Collect firmware and build information
+      # 13. Collect firmware and build information
       # ----------------------------------------------------
 
       - name: Collect firmware and manifest
@@ -402,11 +441,12 @@ jobs:
 
           cp .config ../artifacts/defconfig
 
-          cp ../config/ax6000.config \
-            ../artifacts/ax6000.config
+          cp "../${CONFIG_FILE}" \
+            "../artifacts/${CONFIG_PROFILE}.config"
 
 
           {
+            echo "Configuration profile: $CONFIG_PROFILE"
             echo "OpenWrt version: $OPENWRT_VERSION"
             echo "OpenWrt commit: $OPENWRT_COMMIT"
             echo "Build date: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
@@ -446,13 +486,13 @@ jobs:
 
 
       # ----------------------------------------------------
-      # 13. Upload firmware artifacts
+      # 14. Upload firmware artifacts
       # ----------------------------------------------------
 
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Redmi-AX6000-OpenWrt-25.12.6-Stable
+          name: Redmi-AX6000-OpenWrt-25.12.6-${{ inputs.config_profile }}
           path: artifacts/
           if-no-files-found: error
           retention-days: 30
